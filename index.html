@@ -1,3 +1,4 @@
+<meta charset="utf-8">
 <title>Presupuesto Mensual LLYASA</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Ubuntu:wght@400;500;700&display=swap">
 <style>
@@ -154,6 +155,14 @@ footer{border-top:1px solid var(--line);padding:18px 16px 26px;color:var(--fg2)}
   <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button type="button" id="bdown" class="btn">Descargar respaldo</button><button type="button" id="bup" class="reset">Cargar respaldo</button><input type="file" id="bfile" accept=".json,application/json" hidden><button type="button" id="bexit" class="reset">Salir del modo edición</button><button type="button" id="bwipe" class="reset">Descartar cambios sin publicar</button><span id="bmsg" role="status" style="font-size:12.5px;color:var(--good)"></span></div></div>
 <div class="card adm"><h2>Ventas corregidas y referencia anterior</h2><div class="hint" style="margin:0 0 10px"><b style="color:inherit">Importar ventas:</b> carga el archivo <code>ventas_nuevas.json</code> y reemplaza las ventas 2024-2026 de todos los ejecutivos (los ajustes de crecimiento se conservan). Después presiona <b style="color:inherit">Publicar ahora</b>. Al publicar, las ventas y presupuestos anteriores se guardan como referencia dentro de los datos cifrados; <b style="color:inherit">Descargar referencia anterior</b> baja un CSV con ellos.</div>
   <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button type="button" id="iup" class="btn">Importar ventas corregidas</button><input type="file" id="ifile" accept=".json,application/json" hidden><button type="button" id="iref" class="reset">Descargar referencia anterior</button><span id="imsg" role="status" style="font-size:12.5px;color:var(--good)"></span></div></div>
+<div class="card adm" id="xcard"><h2>Actualizar ventas desde Excel</h2><div class="hint" style="margin:0 0 10px">Sube el Excel con la venta por ejecutivo (hoja con las columnas <b style="color:inherit">Ejecutivo, venta, anio, mes</b>, igual que <code>EJECUTIVOS 2024-2026</code>; también acepta CSV). Antes de aplicar verás qué cambia por ejecutivo. Solo se actualizan las ventas: tus <b style="color:inherit">montos manuales y porcentajes de crecimiento no se tocan</b>. Después presiona <b style="color:inherit">Publicar ahora</b>.</div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button type="button" id="xup" class="btn">Subir Excel de ventas</button><input type="file" id="xfile" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden><span id="xmsg" role="status" style="font-size:12.5px;color:var(--good)"></span></div>
+  <div id="xpv" hidden style="margin-top:14px">
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:8px"><label for="xhasta" style="font-size:13px">Actualizar hasta el mes:</label><select id="xhasta" style="padding:6px 8px;font:inherit;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--fg)"></select><span class="hint" style="margin:0" id="xinfo"></span></div>
+    <div class="tw"><table style="min-width:560px"><thead><tr><th class="l">Ejecutivo</th><th>Meses que cambian</th><th>Diferencia total</th><th class="l">Detalle</th></tr></thead><tbody id="xtb"></tbody></table></div>
+    <div id="xnew" style="margin-top:10px"></div>
+    <div class="btns"><button type="button" id="xapply" class="btn" style="padding:8px 14px;font-size:inherit">Aplicar cambios</button><button type="button" id="xcsv">Descargar cambios (CSV)</button><button type="button" id="xcancel">Cancelar</button></div>
+  </div></div>
 </section>
 </main>
 </div>
@@ -443,6 +452,88 @@ $('#ifile').onchange=e=>{const f=e.target.files[0];if(!f)return;const rd=new Fil
   const nx={};let n=0;RAW.forEach(r=>{const a=j.ventas[r.n];if(!a)return;nx[r.n]={};a.forEach((v,t)=>{nx[r.n][t]=(v==null?null:Math.round(v))});n++});
   if(!j.parcial&&n<RAW.length&&!confirm('El archivo trae '+n+' de '+RAW.length+' ejecutivos; los demás conservan sus ventas actuales. ¿Continuar?'))return;
   Object.keys(nx).forEach(k=>{EX[k]=nx[k]});if(!j.parcial)EX=nx;IMP=true;saveDraft();rebuild();im('Ventas importadas ('+n+' ejecutivos, hasta '+lab(CUT)+'). Revisa y presiona Publicar ahora.')}catch(err){im('El archivo no es válido.',false)}e.target.value=''};rd.readAsText(f)};
+
+/* ---- Actualizar ventas desde Excel / CSV ---- */
+const xN=v=>String(v==null?'':v).normalize('NFD').replace(/[^\x00-\x7f]/g,'').toLowerCase().trim();
+const XIGN=['EJECUTIVO8','REGCOMSIN'];
+async function xInflate(u8){const ds=new DecompressionStream('deflate-raw'),w=ds.writable.getWriter();w.write(u8);w.close();return new Uint8Array(await new Response(ds.readable).arrayBuffer())}
+async function xUnzip(buf){const v=new DataView(buf),u=new Uint8Array(buf);let e=-1;
+  for(let i=buf.byteLength-22;i>=Math.max(0,buf.byteLength-70000);i--)if(v.getUint32(i,true)===0x06054b50){e=i;break}
+  if(e<0)throw new Error('zip');const n=v.getUint16(e+10,true);let p=v.getUint32(e+16,true);const out={};
+  for(let k=0;k<n;k++){if(v.getUint32(p,true)!==0x02014b50)break;const met=v.getUint16(p+10,true),cs=v.getUint32(p+20,true),nl=v.getUint16(p+28,true),xl=v.getUint16(p+30,true),cl=v.getUint16(p+32,true),lo=v.getUint32(p+42,true);
+    out[new TextDecoder().decode(u.subarray(p+46,p+46+nl))]={met,cs,lo};p+=46+nl+xl+cl}
+  return{get:async nm=>{const f=out[nm];if(!f)return null;const ln=v.getUint16(f.lo+26,true),lx=v.getUint16(f.lo+28,true),st=f.lo+30+ln+lx,d=u.subarray(st,st+f.cs);return new TextDecoder().decode(f.met===0?d:await xInflate(d))}}}
+const xCol=r=>{let c=0;for(const ch of r.replace(/[0-9]/g,''))c=c*26+ch.charCodeAt(0)-64;return c-1};
+async function xSheets(buf){
+  const z=await xUnzip(buf),dp=new DOMParser(),X=t=>dp.parseFromString(t,'application/xml');
+  let ss=[];const sst=await z.get('xl/sharedStrings.xml');
+  if(sst)ss=[...X(sst).getElementsByTagName('si')].map(si=>[...si.getElementsByTagName('t')].map(t=>t.textContent).join(''));
+  const wb=X(await z.get('xl/workbook.xml')),rel=X(await z.get('xl/_rels/workbook.xml.rels')),tg={};
+  [...rel.getElementsByTagName('Relationship')].forEach(r=>tg[r.getAttribute('Id')]=r.getAttribute('Target'));
+  const out=[];
+  for(const sh of [...wb.getElementsByTagName('sheet')]){
+    let t=tg[sh.getAttribute('r:id')];if(!t)continue;t=t.startsWith('/')?t.slice(1):'xl/'+t;
+    const xml=await z.get(t);if(!xml)continue;const rows=[];
+    for(const row of [...X(xml).getElementsByTagName('row')]){const a=[];
+      for(const c of [...row.getElementsByTagName('c')]){const ty=c.getAttribute('t'),ve=c.getElementsByTagName('v')[0];let val=null;
+        if(ty==='inlineStr')val=[...c.getElementsByTagName('t')].map(x=>x.textContent).join('');
+        else if(ve){const tx=ve.textContent;val=ty==='s'?ss[+tx]:(ty==='str'||ty==='e'||ty==='b')?tx:parseFloat(tx)}
+        a[xCol(c.getAttribute('r')||'A1')]=val}
+      rows.push(a)}
+    out.push({name:sh.getAttribute('name'),rows})}
+  return out}
+function xCsv(txt){txt=txt.replace(/^﻿/,'');const d=(txt.split('\n')[0].match(/;/g)||[]).length>(txt.split('\n')[0].match(/,/g)||[]).length?';':',';
+  return txt.split(/\r?\n/).filter(l=>l.trim()).map(l=>{const o=[];let c='',q=false;for(const ch of l){if(ch==='"')q=!q;else if(ch===d&&!q){o.push(c);c=''}else c+=ch}o.push(c);return o})}
+function xFind(sheets){
+  for(const sh of sheets){for(let i=0;i<Math.min(sh.rows.length,20);i++){const h=(sh.rows[i]||[]).map(xN);
+    const c={n:h.findIndex(x=>/^(ejecutivo|vendedor|nombre)/.test(x)),v:h.findIndex(x=>/^(venta|importe|monto|total)/.test(x)),y:h.findIndex(x=>/^(anio|ano|year)$/.test(x)),m:h.findIndex(x=>/^(mes|month)$/.test(x))};
+    if(c.n>=0&&c.v>=0&&c.y>=0&&c.m>=0)return{rows:sh.rows.slice(i+1),c,hoja:sh.name}}}
+  return null}
+let XD=null;
+const xMsg=(t,ok=true)=>{$('#xmsg').style.color=ok?'var(--good)':'var(--crit)';$('#xmsg').textContent=t};
+function xParse(tbl){const agg={};let sin=0,maxT=-1,filas=0;
+  tbl.rows.forEach(r=>{if(!r)return;const y=+r[tbl.c.y],m=+r[tbl.c.m];let v=r[tbl.c.v];if(typeof v==='string')v=parseN(v);
+    if(!(y>=2024&&y<=2030)||!(m>=1&&m<=12)||v==null||isNaN(v))return;
+    const nm=String(r[tbl.c.n]==null?'':r[tbl.c.n]).trim().toUpperCase();filas++;
+    if(!nm){sin++;return}const t=(y-2024)*12+(m-1);(agg[nm]=agg[nm]||{})[t]=(agg[nm][t]||0)+v;if(t>maxT)maxT=t});
+  return{agg,sin,maxT,filas}}
+const xCur=(nm,t)=>{const i=RAW.findIndex(r=>r.n===nm);return i<0?null:ALL[i][t]};
+function xDiff(hasta){const rows=[],unk=[];
+  Object.keys(XD.agg).sort().forEach(nm=>{
+    const known=RAW.some(r=>r.n===nm);
+    if(!known){if(!QUITAR.includes(nm)&&!XIGN.includes(nm))unk.push(nm);return}
+    const ch=[];let tot=0;
+    for(let t=0;t<=hasta;t++){const nv=XD.agg[nm][t];if(nv==null)continue;const nr=Math.round(nv),cu=xCur(nm,t);
+      if(cu==null&&nr===0)continue;if(cu==null||Math.round(cu)!==nr){ch.push({t,old:cu,nw:nr});tot+=nr-(cu||0)}}
+    rows.push({nm,ch,tot})});
+  return{rows,unk}}
+function xRender(){const hasta=+$('#xhasta').value,{rows,unk}=xDiff(hasta);XD.cur=rows;XD.unk=unk;
+  const sg=v=>(v>0?'+':v<0?'−':'')+fmtMX(Math.abs(v));
+  const tot=rows.reduce((a,r)=>a+r.ch.length,0);
+  $('#xtb').innerHTML=(rows.some(r=>r.ch.length)?rows.filter(r=>r.ch.length):[]).map(r=>{const det=r.ch.slice(0,4).map(c=>lab(c.t)+': '+(c.old==null?'—':fmtMX(c.old))+' → '+fmtMX(c.nw)).join('<br>')+(r.ch.length>4?'<br>… y '+(r.ch.length-4)+' más':'');
+    return `<tr><td class="l">${r.nm}</td><td class="num">${r.ch.length||'—'}</td><td class="num" style="color:${r.tot>0?'var(--good)':r.tot<0?'var(--crit)':'inherit'}">${r.ch.length?sg(r.tot):'sin cambios'}</td><td class="l" style="font-size:12px;line-height:1.5">${det||'<span style="color:var(--muted)">igual</span>'}</td></tr>`}).join('');
+  $('#xnew').innerHTML=unk.length?'<div class="hint" style="margin:0 0 6px"><b style="color:inherit">Ejecutivos en el archivo que no existen en el dashboard</b> (marca los que quieras agregar, segmento Nacionales):</div>'+unk.map(n=>`<label style="display:inline-flex;gap:6px;margin-right:14px;font-size:13px"><input type="checkbox" class="xnw" value="${n}" checked> ${n}</label>`).join(''):'';
+  $('#xinfo').textContent=tot?tot+' cambios de venta en '+rows.filter(r=>r.ch.length).length+' ejecutivos.':'El archivo coincide con lo que ya tienes hasta ese mes.';
+  $('#xapply').disabled=!tot&&!unk.length}
+$('#xup').onclick=()=>$('#xfile').click();
+$('#xfile').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;xMsg('Leyendo archivo…');
+  try{let sheets;if(/\.csv$/i.test(f.name))sheets=[{name:'csv',rows:xCsv(await f.text())}];else sheets=await xSheets(await f.arrayBuffer());
+    const tbl=xFind(sheets);if(!tbl)throw new Error('No encontré las columnas Ejecutivo, venta, anio y mes.');
+    const d=xParse(tbl);if(!d.filas||d.maxT<0)throw new Error('El archivo no trae ventas con año y mes válidos.');XD=d;
+    $('#xhasta').innerHTML=[...Array(d.maxT+1).keys()].filter(t=>t>=24).map(t=>`<option value="${t}">${lab(t)}${t>CUT?' (mes aún no cerrado)':''}</option>`).join('');
+    $('#xhasta').value=Math.min(CUT,d.maxT);$('#xpv').hidden=false;xRender();
+    xMsg('Archivo leído: '+d.filas+' filas'+(d.sin?', '+d.sin+' sin ejecutivo (se omiten)':'')+'. Revisa los cambios y aplica.')}
+  catch(err){$('#xpv').hidden=true;XD=null;xMsg(err.message||'No pude leer el archivo.',false)}};
+$('#xhasta').onchange=xRender;
+$('#xcancel').onclick=()=>{$('#xpv').hidden=true;XD=null;xMsg('Importación cancelada. No se cambió nada.')};
+$('#xcsv').onclick=()=>{if(!XD)return;const L=['Ejecutivo,Mes,Venta anterior,Venta nueva,Diferencia'];XD.cur.forEach(r=>r.ch.forEach(c=>L.push([r.nm,lab(c.t),c.old==null?'':Math.round(c.old),c.nw,c.nw-(c.old||0)].join(','))));
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['﻿'+L.join('\n')],{type:'text/csv'}));a.download='cambios_ventas_'+new Date().toISOString().slice(0,10)+'.csv';a.click()};
+$('#xapply').onclick=()=>{if(!XD)return;const hasta=+$('#xhasta').value;
+  [...document.querySelectorAll('.xnw:checked')].forEach(c=>{if(!RAW.some(r=>r.n===c.value)&&!ADDN.some(r=>r.n===c.value))ADDN.push({n:c.value,seg:'NACIONALES'})});mkRAW();buildAll();
+  const {rows}=xDiff(hasta);let n=0,ex=0;
+  rows.forEach(r=>{if(!r.ch.length)return;ex++;const e=EX[r.nm]=EX[r.nm]||{};r.ch.forEach(c=>{e[c.t]=c.nw;n++})});
+  IMP=true;saveDraft();$('#xpv').hidden=true;XD=null;rebuild();
+  xMsg(n?'Listo: '+n+' ventas actualizadas en '+ex+' ejecutivos (hasta '+lab(hasta)+'). Presiona Publicar ahora para que todos lo vean.':'No había cambios que aplicar.')};
 $('#iref').onclick=()=>{const R=DATOS.ref||(IMP?{fecha:DATOS.version,ventas:snapRAW()}:{fecha:DATOS.version,ventas:snapRAW()});
   const S=R.ventas.map(r=>[...r.y24,...r.y25,...r.y26]);let c=0;S.forEach(s=>s.forEach((v,t)=>{if(v!=null&&t>c)c=t}));
   const q=v=>v==null?'':Math.round(v);const L=[];
